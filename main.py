@@ -29,13 +29,11 @@ from kivy.utils import platform
 from kivy.metrics import dp, sp
 import time
 
-# Запрос разрешений для Android
 if platform == 'android':
     from android.permissions import request_permissions, Permission
     request_permissions([Permission.CAMERA, Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE])
 
 Window.clearcolor = (0, 0, 0, 1)
-
 
 class ZoomContainer(StencilView):
     scale = NumericProperty(1.0)
@@ -54,7 +52,6 @@ class ZoomContainer(StencilView):
         self.inner.size = (w, h)
         self.inner.pos = (self.center_x - w / 2, self.center_y - h / 2)
 
-
 class FlashOverlay(Widget):
     opacity = NumericProperty(0)
     tint = ListProperty([1, 1, 1, 1])
@@ -71,7 +68,6 @@ class FlashOverlay(Widget):
         self._r.pos = self.pos
         self._r.size = self.size
 
-
 class RoundButton(ButtonBehavior, Widget):
     text = StringProperty("")
     bg_color = ListProperty([0.2, 0.2, 0.2, 0.7])
@@ -84,11 +80,9 @@ class RoundButton(ButtonBehavior, Widget):
         with self.canvas:
             self._bg = Color(*self.bg_color)
             self._circle = Ellipse(pos=self.pos, size=self.size)
-        self._lbl = Label(text=self.text, color=self.fg_color,
-                          bold=True, font_size=self.font_size)
+        self._lbl = Label(text=self.text, color=self.fg_color, bold=True, font_size=self.font_size)
         self.add_widget(self._lbl)
-        self.bind(pos=self._u, size=self._u, text=self._u,
-                  bg_color=self._u, fg_color=self._u)
+        self.bind(pos=self._u, size=self._u, text=self._u, bg_color=self._u, fg_color=self._u)
 
     def _u(self, *a):
         self._circle.pos = self.pos
@@ -98,7 +92,6 @@ class RoundButton(ButtonBehavior, Widget):
         self._lbl.text = self.text
         self._lbl.color = self.fg_color
         self._bg.rgba = self.bg_color
-
 
 class ZoomButton(ButtonBehavior, Widget):
     level = NumericProperty(1.0)
@@ -112,8 +105,7 @@ class ZoomButton(ButtonBehavior, Widget):
         with self.canvas:
             self._bg = Color(0.3, 0.3, 0.3, 0.55)
             self._circle = Ellipse(pos=self.pos, size=self.size)
-        self._lbl = Label(text=f"{level:g}x", color=(1, 1, 1, 1),
-                          bold=True, font_size=sp(11))
+        self._lbl = Label(text=f"{level:g}x", color=(1, 1, 1, 1), bold=True, font_size=sp(11))
         self.add_widget(self._lbl)
         self.bind(pos=self._u, size=self._u, active=self._u)
 
@@ -129,7 +121,6 @@ class ZoomButton(ButtonBehavior, Widget):
         else:
             self._bg.rgba = (0.3, 0.3, 0.3, 0.55)
             self._lbl.color = (1, 1, 1, 1)
-
 
 class ShutterButton(ButtonBehavior, Widget):
     def __init__(self, **kw):
@@ -150,7 +141,6 @@ class ShutterButton(ButtonBehavior, Widget):
         self._fill.pos = (self.x + inset, self.y + inset)
         self._fill.size = (self.width - inset * 2, self.height - inset * 2)
 
-
 class SettingsView(ModalView):
     def __init__(self, app, **kw):
         super().__init__(**kw)
@@ -163,24 +153,19 @@ class SettingsView(ModalView):
         with root.canvas.before:
             Color(0.09, 0.09, 0.10, 1)
             self._bg = RoundedRectangle(pos=root.pos, size=root.size, radius=[dp(20)])
-        root.bind(pos=lambda *a: setattr(self._bg, 'pos', root.pos),
-                  size=lambda *a: setattr(self._bg, 'size', root.size))
+        root.bind(pos=lambda *a: setattr(self._bg, 'pos', root.pos), size=lambda *a: setattr(self._bg, 'size', root.size))
 
-        header = BoxLayout(size_hint=(1, None), height=dp(56),
-                           pos_hint={'top': 1}, padding=[dp(16), 0])
-        title = Label(text='Настройки', font_size=sp(20), bold=True,
-                      halign='left', valign='middle')
+        header = BoxLayout(size_hint=(1, None), height=dp(56), pos_hint={'top': 1}, padding=[dp(16), 0])
+        title = Label(text='Настройки', font_size=sp(20), bold=True, halign='left', valign='middle')
         title.bind(size=title.setter('text_size'))
-        close_btn = RoundButton(text='✕', size=(dp(36), dp(36)),
-                                bg_color=[0.2, 0.2, 0.2, 0.85])
+        close_btn = RoundButton(text='✕', size=(dp(36), dp(36)), bg_color=[0.2, 0.2, 0.2, 0.85])
         close_btn.bind(on_release=lambda *_: self.dismiss())
         header.add_widget(title)
         header.add_widget(close_btn)
         root.add_widget(header)
 
         sv = ScrollView(size_hint=(1, 1), pos_hint={'y': 0})
-        body = BoxLayout(orientation='vertical', padding=dp(16),
-                         spacing=dp(14), size_hint_y=None)
+        body = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(14), size_hint_y=None)
         body.bind(minimum_height=body.setter('height'))
 
         body.add_widget(self._section_title('Уровни зума'))
@@ -201,13 +186,7 @@ class SettingsView(ModalView):
             body.add_widget(row)
 
         body.add_widget(self._section_title('О программе'))
-        info = Label(
-            text=('iOS Camera (Python/Kivy)\n'
-                  '• Анимации зума — визуальные\n'
-                  '• 0.5x — имитация смены сенсора'),
-            font_size=sp(12), color=(0.7, 0.7, 0.7, 1),
-            halign='left', valign='middle'
-        )
+        info = Label(text=('iOS Camera (Python/Kivy)\n• Анимации зума — визуальные\n• 0.5x — имитация смены сенсора'), font_size=sp(12), color=(0.7, 0.7, 0.7, 1), halign='left', valign='middle')
         info.bind(size=info.setter('text_size'))
         body.add_widget(info)
 
@@ -216,16 +195,13 @@ class SettingsView(ModalView):
         self.add_widget(root)
 
     def _section_title(self, text):
-        lbl = Label(text=text.upper(), font_size=sp(11), bold=True,
-                    color=(0.6, 0.6, 0.65, 1), size_hint_y=None,
-                    height=dp(24), halign='left', valign='middle')
+        lbl = Label(text=text.upper(), font_size=sp(11), bold=True, color=(0.6, 0.6, 0.65, 1), size_hint_y=None, height=dp(24), halign='left', valign='middle')
         lbl.bind(size=lbl.setter('text_size'))
         return lbl
 
     def _row(self, label_text):
         row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        lbl = Label(text=label_text, font_size=sp(15),
-                    halign='left', valign='middle')
+        lbl = Label(text=label_text, font_size=sp(15), halign='left', valign='middle')
         lbl.bind(size=lbl.setter('text_size'))
         row.add_widget(lbl)
         return row
@@ -241,7 +217,6 @@ class SettingsView(ModalView):
             levels = [1.0]
         self.app.set_setting('zoom_levels', levels)
 
-
 class CameraScreen(Screen):
     current_level = NumericProperty(1.0)
     flash_on = BooleanProperty(False)
@@ -254,9 +229,7 @@ class CameraScreen(Screen):
 
     def _build_ui(self):
         root = FloatLayout()
-
         try:
-            # Убрали жесткое разрешение, отдаем на откуп дефолтному
             self.camera = Camera(play=True)
         except Exception as e:
             print(f"Camera init failed: {e}")
@@ -268,34 +241,23 @@ class CameraScreen(Screen):
         self.flash_overlay = FlashOverlay(size_hint=(1, 1))
         root.add_widget(self.flash_overlay)
 
-        top = BoxLayout(size_hint=(1, None), height=dp(60),
-                        pos_hint={'top': 1}, padding=[dp(16), dp(8)])
+        top = BoxLayout(size_hint=(1, None), height=dp(60), pos_hint={'top': 1}, padding=[dp(16), dp(8)])
         top.add_widget(Widget())
-        settings_btn = RoundButton(text='⚙', size=(dp(42), dp(42)),
-                                    bg_color=[0, 0, 0, 0.4],
-                                    font_size=sp(18))
+        settings_btn = RoundButton(text='⚙', size=(dp(42), dp(42)), bg_color=[0, 0, 0, 0.4], font_size=sp(18))
         settings_btn.bind(on_release=lambda *_: self.open_settings())
         top.add_widget(settings_btn)
         root.add_widget(top)
 
-        self.zoom_bar = BoxLayout(
-            orientation='horizontal', spacing=dp(10),
-            size_hint=(None, None), height=dp(48),
-            pos_hint={'center_x': 0.5, 'y': 0.16}
-        )
+        self.zoom_bar = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint=(None, None), height=dp(48), pos_hint={'center_x': 0.5, 'y': 0.16})
         root.add_widget(self.zoom_bar)
 
-        bottom = FloatLayout(size_hint=(1, None), height=dp(150),
-                             pos_hint={'x': 0, 'y': 0})
-
+        bottom = FloatLayout(size_hint=(1, None), height=dp(150), pos_hint={'x': 0, 'y': 0})
         shutter = ShutterButton()
         shutter.pos_hint = {'center_x': 0.5, 'center_y': 0.55}
         shutter.bind(on_release=self._capture)
         bottom.add_widget(shutter)
 
-        switch_btn = RoundButton(text='⟳', size=(dp(50), dp(50)),
-                                  bg_color=[0, 0, 0, 0.4],
-                                  font_size=sp(20))
+        switch_btn = RoundButton(text='⟳', size=(dp(50), dp(50)), bg_color=[0, 0, 0, 0.4], font_size=sp(20))
         switch_btn.pos_hint = {'right': 0.92, 'center_y': 0.55}
         switch_btn.bind(on_release=self._switch_camera)
         bottom.add_widget(switch_btn)
@@ -314,7 +276,6 @@ class CameraScreen(Screen):
             self.zoom_bar.add_widget(btn)
 
         self.zoom_bar.width = len(levels) * dp(44) + (len(levels) - 1) * dp(10)
-
         if 1.0 in levels:
             self._set_active_level(1.0)
             self.current_level = 1.0
@@ -335,17 +296,11 @@ class CameraScreen(Screen):
         self.current_level = new
         self._set_active_level(new)
 
-        sensor_switch = (
-            (old < 1.0) != (new < 1.0)
-            or abs(old - 0.5) < 0.01
-            or abs(new - 0.5) < 0.01
-        )
-
+        sensor_switch = ((old < 1.0) != (new < 1.0) or abs(old - 0.5) < 0.01 or abs(new - 0.5) < 0.01)
         if sensor_switch:
             self._sensor_switch_animation(new)
         else:
-            Animation(scale=new, duration=0.35,
-                      t='out_quart').start(self.zoom_container)
+            Animation(scale=new, duration=0.35, t='out_quart').start(self.zoom_container)
 
     def _sensor_switch_animation(self, target_level):
         new_scale = 1.0 if target_level <= 0.5 else target_level
@@ -354,10 +309,8 @@ class CameraScreen(Screen):
         Animation(opacity=0.65, duration=0.12).start(self.flash_overlay)
 
         def _do_switch(*a):
-            Animation(scale=new_scale, duration=0.18,
-                      t='out_quad').start(self.zoom_container)
-            Animation(opacity=0, duration=0.30,
-                      t='out_quad').start(self.flash_overlay)
+            Animation(scale=new_scale, duration=0.18, t='out_quad').start(self.zoom_container)
+            Animation(opacity=0, duration=0.30, t='out_quad').start(self.flash_overlay)
 
         Clock.schedule_once(_do_switch, 0.12)
 
@@ -371,10 +324,7 @@ class CameraScreen(Screen):
         self.flash_overlay.tint = [1, 1, 1, 1]
         self.flash_overlay.opacity = 0
         Animation(opacity=0.75, duration=0.05).start(self.flash_overlay)
-        Clock.schedule_once(
-            lambda *a: Animation(opacity=0, duration=0.25).start(self.flash_overlay),
-            0.05
-        )
+        Clock.schedule_once(lambda *a: Animation(opacity=0, duration=0.25).start(self.flash_overlay), 0.05)
 
     def _capture(self, *a):
         self._trigger_flash()
@@ -391,7 +341,6 @@ class CameraScreen(Screen):
 
     def open_settings(self):
         SettingsView(self.app).open()
-
 
 class IOSCameraApp(App):
     def build(self):
@@ -434,7 +383,6 @@ class IOSCameraApp(App):
         self.store.put('settings', **data)
         if key == 'zoom_levels':
             self.camera_screen._rebuild_zoom_buttons()
-
 
 if __name__ == '__main__':
     IOSCameraApp().run()
