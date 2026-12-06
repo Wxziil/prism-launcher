@@ -1,491 +1,440 @@
-# -*- coding: utf-8 -*-
-"""Prism Launcher — Material You лаунчер для Android (Kivy)."""
-import colorsys, json, os, re, time, zlib
-from io import BytesIO
+import os
+from kivy.config import Config
+Config.set('graphics', 'width', '360')
+Config.set('graphics', 'height', '760')
+Config.set('input', 'mouse', 'mouse,multitouch_on_demand')
+
 from kivy.app import App
-from kivy.clock import Clock
-from kivy.core.image import Image as CoreImage
 from kivy.core.window import Window
-from kivy.graphics import Color, Rectangle, RoundedRectangle
-from kivy.graphics.texture import Texture
-from kivy.metrics import dp, sp
-from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.button import Button
-from kivy.uix.carousel import Carousel
+from kivy.uix.screenmanager import ScreenManager, Screen
 from kivy.uix.floatlayout import FloatLayout
-from kivy.uix.gridlayout import GridLayout
-from kivy.uix.label import Label
-from kivy.uix.modalview import ModalView
+from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.textinput import TextInput
-from kivy.utils import get_color_from_hex as hx, platform
+from kivy.uix.behaviors import ButtonBehavior
+from kivy.uix.label import Label
+from kivy.uix.widget import Widget
+from kivy.uix.camera import Camera
+from kivy.uix.switch import Switch
+from kivy.uix.stencilview import StencilView
+from kivy.uix.modalview import ModalView
+from kivy.animation import Animation
+from kivy.clock import Clock
+from kivy.properties import (
+    NumericProperty, ListProperty, BooleanProperty,
+    StringProperty, ObjectProperty
+)
+from kivy.graphics import Color, RoundedRectangle, Ellipse, Rectangle, Line
+from kivy.storage.jsonstore import JsonStore
+from kivy.utils import platform
+from kivy.metrics import dp, sp
+import time
 
-try:
-    from jnius import autoclass
-    LANG = "ru" if autoclass("java.util.Locale").getDefault().getLanguage() in ("ru", "uk") else "en"
-except Exception:
-    LANG = "ru" if os.environ.get("LANG", "").lower().startswith(("ru", "uk")) else "en"
+# Запрос разрешений для Android
+if platform == 'android':
+    from android.permissions import request_permissions, Permission
+    request_permissions([Permission.CAMERA, Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE])
 
-
-def tr(ru, en):
-    return ru if LANG == "ru" else en
-
-
-DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"] if LANG == "ru" else ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-MONTHS = (["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
-           "октября", "ноября", "декабря"] if LANG == "ru" else
-          ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
-
-# ───── цвета (Material You) ─────
-def _rgb(c):
-    c = c.lstrip("#")
-    return tuple(int(c[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-
-
-def tone(h, s, l):
-    r, g, b = colorsys.hls_to_rgb(h % 1.0, max(0., min(1., l)), max(0., min(1., s)))
-    return "#%02x%02x%02x" % (int(r * 255 + .5), int(g * 255 + .5), int(b * 255 + .5))
+Window.clearcolor = (0, 0, 0, 1)
 
 
-def make_theme(seed, dark):
-    h, _, s = colorsys.rgb_to_hls(*_rgb(seed))
-    s = max(.35, min(.9, s))
-    if dark:
-        return dict(bg=tone(h, .22, .07), surface_hi=tone(h, .18, .16), surface_top=tone(h, .18, .21),
-                    on_surface=tone(h, .12, .91), on_variant=tone(h, .10, .72), primary=tone(h, s, .78),
-                    container=tone(h, s * .8, .29), on_container=tone(h, s, .90),
-                    wp=(tone(h, .50, .13), tone(h + .06, .45, .23), tone(h + .12, .50, .09)))
-    return dict(bg=tone(h, .30, .97), surface_hi=tone(h, .28, .90), surface_top=tone(h, .28, .86),
-                on_surface=tone(h, .15, .11), on_variant=tone(h, .10, .32), primary=tone(h, s, .40),
-                container=tone(h, s * .9, .86), on_container=tone(h, s, .15),
-                wp=(tone(h, .65, .84), tone(h + .05, .60, .74), tone(h + .10, .65, .90)))
+class ZoomContainer(StencilView):
+    scale = NumericProperty(1.0)
+    inner = ObjectProperty(None)
 
-
-def gradient(cols):
-    t = Texture.create(size=(1, 3), colorfmt="rgb")
-    t.blit_buffer(b"".join(bytes(int(v * 255) for v in _rgb(c)) for c in reversed(cols)), colorfmt="rgb")
-    t.mag_filter = "linear"
-    return t
-
-
-def pill(w, color, r):
-    with w.canvas.before:
-        Color(*hx(color))
-        rr = RoundedRectangle(pos=w.pos, size=w.size, radius=[r])
-    w.bind(pos=lambda *_: setattr(rr, "pos", w.pos), size=lambda *_: setattr(rr, "size", w.size))
-
-
-def btn(text, cb, bg, fg, r=None, **kw):
-    b = Button(text=text, background_normal="", background_down="", background_color=(0, 0, 0, 0),
-               color=hx(fg), **kw)
-    pill(b, bg, r or dp(18))
-    b.bind(on_release=lambda *_: cb())
-    return b
-
-
-# ───── приложения ─────
-DEMO = ["Browser", "Calendar", "Calculator", "Camera", "Clock", "Contacts", "Files", "Gallery", "Mail",
-        "Maps", "Messages", "Music", "Notes", "Phone", "Photos", "Settings", "Weather", "Video"]
-ANDROID = platform == "android"
-
-
-def act():
-    return autoclass("org.kivy.android.PythonActivity").mActivity
-
-
-def scan_apps():
-    out = []
-    if ANDROID:
-        try:
-            a = act()
-            pm = a.getPackageManager()
-            Intent = autoclass("android.content.Intent")
-            i = Intent(Intent.ACTION_MAIN)
-            i.addCategory(Intent.CATEGORY_LAUNCHER)
-            for ri in pm.queryIntentActivities(i, 0).toArray():
-                p = ri.activityInfo.packageName
-                if p != a.getPackageName():
-                    out.append(dict(id=p, name=str(ri.loadLabel(pm).toString()), pkg=p))
-        except Exception:
-            out = []
-    if not out:
-        out = [dict(id="demo:" + n, name=n, pkg=None) for n in DEMO]
-    seen, res = set(), []
-    for a in sorted(out, key=lambda x: x["name"].lower()):
-        if a["id"] not in seen:
-            seen.add(a["id"])
-            res.append(a)
-    return res
-
-
-_tex = {}
-
-
-def icon_tex(a):
-    p = a["pkg"]
-    if not p or not ANDROID:
-        return None
-    if p in _tex:
-        return _tex[p]
-    t = None
-    try:
-        Bitmap = autoclass("android.graphics.Bitmap")
-        d = act().getPackageManager().getApplicationIcon(p)
-        bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
-        d.setBounds(0, 0, 96, 96)
-        d.draw(autoclass("android.graphics.Canvas")(bmp))
-        s = autoclass("java.io.ByteArrayOutputStream")()
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, s)
-        t = CoreImage(BytesIO(bytes(b & 0xFF for b in s.toByteArray())), ext="png").texture
-    except Exception:
-        pass
-    _tex[p] = t
-    return t
-
-
-def launch(a):
-    if a["pkg"] and ANDROID:
-        it = act().getPackageManager().getLaunchIntentForPackage(a["pkg"])
-        if it:
-            act().startActivity(it)
-
-
-ACCENTS = ["#4F7CFF", "#6750A4", "#B3261E", "#E8710A", "#2E7D32", "#00897B", "#C2185B", "#795548"]
-SHAPES = {"circle": .5, "squircle": .36, "round": .22, "square": .08}
-DEF = dict(theme="dark", seed=ACCENTS[0], cols=4, rows=5, icon=56, shape="squircle", clock=True,
-           labels=True, search=True, home=None, dock=None, hidden=[])
-
-
-# ───── виджеты ─────
-class Glyph(FloatLayout):
-    def __init__(self, L, app, **kw):
+    def __init__(self, inner_widget, **kw):
         super().__init__(**kw)
-        self.L, self.app = L, app
-        self.bind(pos=self.draw, size=self.draw)
+        self.inner = inner_widget
+        self.add_widget(inner_widget)
+        self.bind(pos=self._update, size=self._update, scale=self._update)
 
-    def draw(self, *_):
-        self.canvas.before.clear()
-        self.clear_widgets()
-        if self.width < 2:
+    def _update(self, *a):
+        if not self.inner:
             return
-        L = self.L
-        sz = min(self.width, self.height, dp(L.cfg["icon"]))
-        x, y = self.center_x - sz / 2, self.center_y - sz / 2
-        tex = icon_tex(self.app)
-        with self.canvas.before:
-            if tex:
-                Color(1, 1, 1, 1)
-                Rectangle(texture=tex, pos=(x, y), size=(sz, sz))
-                return
-            h = (zlib.crc32(self.app["name"].encode()) % 360) / 360.0
-            dark = L.cfg["theme"] == "dark"
-            bg, fg = tone(h, .55, .32 if dark else .82), tone(h, .65, .88 if dark else .26)
-            Color(*hx(bg))
-            RoundedRectangle(pos=(x, y), size=(sz, sz), radius=[sz * SHAPES[L.cfg["shape"]]])
-        m = re.search(r"\w", self.app["name"], re.UNICODE)
-        self.add_widget(Label(text=(m.group(0) if m else "?").upper(), bold=True,
-                              font_size=sz * .42, color=hx(fg)))
+        w, h = self.width * self.scale, self.height * self.scale
+        self.inner.size = (w, h)
+        self.inner.pos = (self.center_x - w / 2, self.center_y - h / 2)
 
 
-class Tile(BoxLayout):
-    def __init__(self, L, app, tap, long, labels=True, **kw):
-        super().__init__(orientation="vertical", padding=dp(3), **kw)
-        self.tap, self.long, self._job = tap, long, None
-        self.add_widget(Glyph(L, app))
-        if labels:
-            lb = Label(text=app["name"], font_size=sp(11), size_hint_y=None, height=dp(20),
-                       color=hx(L.th["on_surface"]), shorten=True, shorten_from="right")
-            lb.bind(size=lambda w, v: setattr(w, "text_size", (v[0], None)))
-            self.add_widget(lb)
+class FlashOverlay(Widget):
+    opacity = NumericProperty(0)
+    tint = ListProperty([1, 1, 1, 1])
 
-    def on_touch_down(self, t):
-        if not self.collide_point(*t.pos):
-            return False
-        t.grab(self)
-        self.fired = False
-        self._job = Clock.schedule_once(self._lp, .5)
-        return True
-
-    def _lp(self, *_):
-        self.fired = True
-        self.long()
-
-    def on_touch_move(self, t):
-        if t.grab_current is self and self._job and (abs(t.x - t.ox) > dp(10) or abs(t.y - t.oy) > dp(10)):
-            self._job.cancel()
-            self._job = None
-        return t.grab_current is self
-
-    def on_touch_up(self, t):
-        if t.grab_current is self:
-            t.ungrab(self)
-            if self._job:
-                self._job.cancel()
-                self._job = None
-                if not self.fired:
-                    self.tap()
-            return True
-        return False
-
-
-class Launcher(FloatLayout):
-    def __init__(self, path, **kw):
+    def __init__(self, **kw):
         super().__init__(**kw)
-        self.path, self.cfg = path, json.loads(json.dumps(DEF))
-        try:
-            with open(path, encoding="utf-8") as f:
-                self.cfg.update(json.load(f))
-        except Exception:
-            pass
-        self.apps = scan_apps()
-        self.by = {a["id"]: a for a in self.apps}
-        self.defaults()
-        self.bg = None
-        self.bind(pos=self.fit, size=self.fit)
-        self.build()
-        Clock.schedule_interval(self.tick, 1)
-        Window.bind(on_keyboard=lambda w, k, *a: k == 27)  # «назад» не закрывает лаунчер
+        with self.canvas:
+            self._c = Color(1, 1, 1, 0)
+            self._r = Rectangle(pos=self.pos, size=self.size)
+        self.bind(pos=self._u, size=self._u, opacity=self._u, tint=self._u)
 
-    # данные
-    def save(self):
-        try:
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(self.cfg, f, ensure_ascii=False)
-        except Exception:
-            pass
+    def _u(self, *a):
+        self._c.rgba = (self.tint[0], self.tint[1], self.tint[2], self.opacity)
+        self._r.pos = self.pos
+        self._r.size = self.size
 
-    def defaults(self):
-        c = self.cfg
-        if c["home"] is None or c["dock"] is None:
-            pri = ["phone", "browser", "chrome", "firefox", "messages", "camera", "mail", "files", "music", "settings"]
-            rank = lambda a: next((i for i, k in enumerate(pri) if k in a["name"].lower()), 99)
-            r = sorted(self.apps, key=rank)
-            c["dock"], c["home"] = [a["id"] for a in r[:4]], [a["id"] for a in r[4:16]]
-        ok = lambda l: [i for i in l if i in self.by]
-        c["home"], c["dock"], c["hidden"] = ok(c["home"]), ok(c["dock"]), ok(c["hidden"])
 
-    @property
-    def th(self):
-        return make_theme(self.cfg["seed"], self.cfg["theme"] == "dark")
+class RoundButton(ButtonBehavior, Widget):
+    text = StringProperty("")
+    bg_color = ListProperty([0.2, 0.2, 0.2, 0.7])
+    fg_color = ListProperty([1, 1, 1, 1])
+    font_size = NumericProperty(sp(14))
 
-    def fit(self, *_):
-        if self.bg:
-            self.bg.pos, self.bg.size = self.pos, self.size
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.size_hint = (None, None)
+        with self.canvas:
+            self._bg = Color(*self.bg_color)
+            self._circle = Ellipse(pos=self.pos, size=self.size)
+        self._lbl = Label(text=self.text, color=self.fg_color,
+                          bold=True, font_size=self.font_size)
+        self.add_widget(self._lbl)
+        self.bind(pos=self._u, size=self._u, text=self._u,
+                  bg_color=self._u, fg_color=self._u)
 
-    # главный экран
-    def build(self):
-        self.clear_widgets()
-        th, c = self.th, self.cfg
-        Window.clearcolor = hx(th["bg"])
-        self.canvas.before.clear()
-        with self.canvas.before:
+    def _u(self, *a):
+        self._circle.pos = self.pos
+        self._circle.size = self.size
+        self._lbl.pos = self.pos
+        self._lbl.size = self.size
+        self._lbl.text = self.text
+        self._lbl.color = self.fg_color
+        self._bg.rgba = self.bg_color
+
+
+class ZoomButton(ButtonBehavior, Widget):
+    level = NumericProperty(1.0)
+    active = BooleanProperty(False)
+
+    def __init__(self, level, **kw):
+        super().__init__(**kw)
+        self.level = level
+        self.size_hint = (None, None)
+        self.size = (dp(44), dp(44))
+        with self.canvas:
+            self._bg = Color(0.3, 0.3, 0.3, 0.55)
+            self._circle = Ellipse(pos=self.pos, size=self.size)
+        self._lbl = Label(text=f"{level:g}x", color=(1, 1, 1, 1),
+                          bold=True, font_size=sp(11))
+        self.add_widget(self._lbl)
+        self.bind(pos=self._u, size=self._u, active=self._u)
+
+    def _u(self, *a):
+        self._circle.pos = self.pos
+        self._circle.size = self.size
+        self._lbl.pos = self.pos
+        self._lbl.size = self.size
+        self._lbl.text = f"{self.level:g}x"
+        if self.active:
+            self._bg.rgba = (1, 1, 1, 0.95)
+            self._lbl.color = (0.05, 0.05, 0.05, 1)
+        else:
+            self._bg.rgba = (0.3, 0.3, 0.3, 0.55)
+            self._lbl.color = (1, 1, 1, 1)
+
+
+class ShutterButton(ButtonBehavior, Widget):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.size_hint = (None, None)
+        self.size = (dp(78), dp(78))
+        with self.canvas:
+            Color(1, 1, 1, 0.95)
+            self._ring = Line(width=dp(3))
             Color(1, 1, 1, 1)
-            self.bg = Rectangle(texture=gradient(th["wp"]), pos=self.pos, size=self.size)
-        box = BoxLayout(orientation="vertical", padding=[dp(10), dp(30), dp(10), dp(14)], spacing=dp(8))
-        self.clk = None
-        if c["clock"]:
-            self.clk = Label(text="", markup=True, halign="left", valign="middle", color=hx(th["on_surface"]),
-                             size_hint_y=None, height=dp(140))
-            self.clk.bind(size=lambda w, v: setattr(w, "text_size", v))
-            box.add_widget(self.clk)
-            self.tick()
-        car = Carousel(direction="right", loop=False)
-        per = c["cols"] * c["rows"]
-        ids = c["home"]
-        for p in range(max(1, -(-len(ids) // per))):
-            g = GridLayout(cols=c["cols"], rows=c["rows"])
-            for aid in ids[p * per:(p + 1) * per]:
-                a = self.by[aid]
-                g.add_widget(Tile(self, a, lambda a=a: launch(a), lambda a=a: self.menu(
-                    [(tr("Убрать с экрана", "Remove"), lambda: self.remove(a["id"])),
-                     (tr("Скрыть", "Hide"), lambda: self.hide(a["id"]))]), c["labels"]))
-            car.add_widget(g)
-        box.add_widget(car)
-        dock = BoxLayout(size_hint_y=None, height=dp(84), padding=dp(8))
-        pill(dock, th["surface_hi"], dp(32))
-        for aid in c["dock"][:4]:
-            a = self.by[aid]
-            dock.add_widget(Tile(self, a, lambda a=a: launch(a), lambda a=a: self.menu(
-                [(tr("Убрать из дока", "Remove"), lambda: self.remove(a["id"])),
-                 (tr("Скрыть", "Hide"), lambda: self.hide(a["id"]))]), False))
-        box.add_widget(dock)
-        if c["search"]:
-            box.add_widget(btn(tr("Поиск приложений", "Search apps"), self.drawer, th["surface_top"],
-                               th["on_variant"], dp(26), size_hint_y=None, height=dp(52)))
-        self.add_widget(box)
+            self._fill = Ellipse()
+        self.bind(pos=self._u, size=self._u)
 
-    def tick(self, *_):
-        if self.clk:
-            n = time.localtime()
-            self.clk.text = "[size=%d]%s[/size]\n[size=%d]%s, %d %s[/size]" % (
-                int(sp(54)), time.strftime("%H:%M", n), int(sp(14)), DAYS[n.tm_wday], n.tm_mday, MONTHS[n.tm_mon - 1])
+    def _u(self, *a):
+        r = min(self.width, self.height) / 2
+        self._ring.circle = (self.center_x, self.center_y, r - dp(4))
+        inset = dp(8)
+        self._fill.pos = (self.x + inset, self.y + inset)
+        self._fill.size = (self.width - inset * 2, self.height - inset * 2)
 
-    # шторка приложений
-    def drawer(self):
-        th, c = self.th, self.cfg
-        mv = ModalView(size_hint=(1, 1), background="", background_color=hx(th["bg"]), overlay_color=(0, 0, 0, 0))
-        root = BoxLayout(orientation="vertical", padding=[dp(12), dp(30), dp(12), dp(8)], spacing=dp(8))
-        ti = TextInput(hint_text=tr("Поиск приложений", "Search apps"), multiline=False, size_hint_y=None,
-                       height=dp(52), padding=[dp(18), dp(15)], background_normal="", background_active="",
-                       background_color=hx(th["surface_top"]), foreground_color=hx(th["on_surface"]),
-                       hint_text_color=hx(th["on_variant"]), cursor_color=hx(th["primary"]))
-        sv = ScrollView()
 
-        def fill(*_):
-            q = ti.text.strip().lower()
-            vis = [a for a in self.apps if a["id"] not in c["hidden"]]
-            apps = sorted([a for a in vis if q in a["name"].lower()],
-                          key=lambda a: not a["name"].lower().startswith(q))
-            g = GridLayout(cols=c["cols"], size_hint_y=None, row_default_height=dp(c["icon"] + 34),
-                           row_force_default=True)
-            g.bind(minimum_height=g.setter("height"))
-            for a in apps:
-                g.add_widget(Tile(self, a, lambda a=a: (mv.dismiss(), launch(a)), lambda a=a: self.menu(
-                    [(tr("На главный экран", "Add to home"), lambda: (mv.dismiss(), self.to_home(a["id"]))),
-                     (tr("В док", "Add to dock"), lambda: (mv.dismiss(), self.to_dock(a["id"]))),
-                     (tr("Скрыть", "Hide"), lambda: (mv.dismiss(), self.hide(a["id"])))]), True))
-            sv.clear_widgets()
-            sv.add_widget(g)
-        ti.bind(text=fill)
-        fill()
-        root.add_widget(ti)
+class SettingsView(ModalView):
+    def __init__(self, app, **kw):
+        super().__init__(**kw)
+        self.app = app
+        self.size_hint = (0.92, 0.88)
+        self.background_color = (0, 0, 0, 0.55)
+        self.background = ''
+
+        root = FloatLayout()
+        with root.canvas.before:
+            Color(0.09, 0.09, 0.10, 1)
+            self._bg = RoundedRectangle(pos=root.pos, size=root.size, radius=[dp(20)])
+        root.bind(pos=lambda *a: setattr(self._bg, 'pos', root.pos),
+                  size=lambda *a: setattr(self._bg, 'size', root.size))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(56),
+                           pos_hint={'top': 1}, padding=[dp(16), 0])
+        title = Label(text='Настройки', font_size=sp(20), bold=True,
+                      halign='left', valign='middle')
+        title.bind(size=title.setter('text_size'))
+        close_btn = RoundButton(text='✕', size=(dp(36), dp(36)),
+                                bg_color=[0.2, 0.2, 0.2, 0.85])
+        close_btn.bind(on_release=lambda *_: self.dismiss())
+        header.add_widget(title)
+        header.add_widget(close_btn)
+        root.add_widget(header)
+
+        sv = ScrollView(size_hint=(1, 1), pos_hint={'y': 0})
+        body = BoxLayout(orientation='vertical', padding=dp(16),
+                         spacing=dp(14), size_hint_y=None)
+        body.bind(minimum_height=body.setter('height'))
+
+        body.add_widget(self._section_title('Уровни зума'))
+        current_levels = app.get_setting('zoom_levels') or [0.5, 1.0, 2.0]
+        for lvl in [0.5, 1.0, 2.0, 3.0, 5.0]:
+            row = self._row(f"{lvl:g}x")
+            sw = Switch(active=lvl in current_levels)
+            sw.bind(active=lambda inst, val, l=lvl: self._on_zoom_toggle(l, val))
+            row.add_widget(sw)
+            body.add_widget(row)
+
+        body.add_widget(self._section_title('Отображение'))
+        for key, label in [('grid', 'Сетка'), ('sound', 'Звук затвора')]:
+            row = self._row(label)
+            sw = Switch(active=app.get_setting(key, key == 'sound'))
+            sw.bind(active=lambda inst, val, k=key: app.set_setting(k, val))
+            row.add_widget(sw)
+            body.add_widget(row)
+
+        body.add_widget(self._section_title('О программе'))
+        info = Label(
+            text=('iOS Camera (Python/Kivy)\n'
+                  '• Анимации зума — визуальные\n'
+                  '• 0.5x — имитация смены сенсора'),
+            font_size=sp(12), color=(0.7, 0.7, 0.7, 1),
+            halign='left', valign='middle'
+        )
+        info.bind(size=info.setter('text_size'))
+        body.add_widget(info)
+
+        sv.add_widget(body)
         root.add_widget(sv)
-        mv.add_widget(root)
-        mv.open()
+        self.add_widget(root)
 
-    def menu(self, items):
-        th = self.th
-        mv = ModalView(size_hint=(.72, None), height=dp(54 * len(items) + 16), background="",
-                       background_color=hx(th["surface_top"]), overlay_color=(0, 0, 0, .45))
-        b = BoxLayout(orientation="vertical", padding=dp(8))
-        for lab, cb in items:
-            b.add_widget(btn(lab, lambda cb=cb: (mv.dismiss(), cb()), th["surface_top"], th["on_surface"]))
-        mv.add_widget(b)
-        mv.open()
+    def _section_title(self, text):
+        lbl = Label(text=text.upper(), font_size=sp(11), bold=True,
+                    color=(0.6, 0.6, 0.65, 1), size_hint_y=None,
+                    height=dp(24), halign='left', valign='middle')
+        lbl.bind(size=lbl.setter('text_size'))
+        return lbl
 
-    # действия
-    def commit(self):
-        self.save()
-        self.build()
+    def _row(self, label_text):
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        lbl = Label(text=label_text, font_size=sp(15),
+                    halign='left', valign='middle')
+        lbl.bind(size=lbl.setter('text_size'))
+        row.add_widget(lbl)
+        return row
 
-    def remove(self, aid):
-        for k in ("home", "dock"):
-            self.cfg[k] = [i for i in self.cfg[k] if i != aid]
-        self.commit()
-
-    def hide(self, aid):
-        self.cfg["hidden"].append(aid)
-        self.remove(aid)
-
-    def to_home(self, aid):
-        for k in ("home", "dock"):
-            self.cfg[k] = [i for i in self.cfg[k] if i != aid]
-        self.cfg["home"].append(aid)
-        self.commit()
-
-    def to_dock(self, aid):
-        self.remove(aid)
-        if len(self.cfg["dock"]) >= 4:
-            self.cfg["home"].append(self.cfg["dock"].pop(0))
-        self.cfg["dock"].append(aid)
-        self.commit()
-
-    # настройки (долгое нажатие по пустому месту / кнопка внизу шторки)
-    def settings(self):
-        mv = ModalView(size_hint=(1, 1), background="", overlay_color=(0, 0, 0, 0))
-        sv = ScrollView()
-        col = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(34), dp(16), dp(20)], spacing=dp(8))
-        col.bind(minimum_height=col.setter("height"))
-        sv.add_widget(col)
-        mv.add_widget(sv)
-        mv.bind(on_dismiss=lambda *_: self.commit())
-
-        def setv(k, v):
-            self.cfg[k] = v
-            render()
-
-        def render():
-            th, c = self.th, self.cfg
-            mv.background_color = hx(th["bg"])
-            col.clear_widgets()
-
-            def head(t):
-                l = Label(text=t.upper(), bold=True, color=hx(th["primary"]), size_hint_y=None, height=dp(34),
-                          halign="left")
-                l.bind(size=lambda w, v: setattr(w, "text_size", v))
-                col.add_widget(l)
-
-            def chips(opts, cur, key):
-                r = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
-                for v, lab in opts:
-                    s = v == cur
-                    r.add_widget(btn(lab, lambda v=v: setv(key, v), th["container"] if s else th["surface_hi"],
-                                     th["on_container"] if s else th["on_surface"]))
-                col.add_widget(r)
-
-            on_off = [(True, tr("Вкл", "On")), (False, tr("Выкл", "Off"))]
-            head(tr("Тема", "Theme"))
-            chips([("dark", tr("Тёмная", "Dark")), ("light", tr("Светлая", "Light"))], c["theme"], "theme")
-            head(tr("Акцентный цвет", "Accent"))
-            for rowc in (ACCENTS[:4], ACCENTS[4:]):
-                r = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
-                for a in rowc:
-                    r.add_widget(btn("OK" if a == c["seed"] else "", lambda a=a: setv("seed", a), a, "#ffffff"))
-                col.add_widget(r)
-            head(tr("Столбцов", "Columns"))
-            chips([(i, str(i)) for i in (3, 4, 5, 6)], c["cols"], "cols")
-            head(tr("Строк", "Rows"))
-            chips([(i, str(i)) for i in (3, 4, 5, 6, 7)], c["rows"], "rows")
-            head(tr("Размер иконок", "Icon size"))
-            chips([(i, str(i)) for i in (40, 48, 56, 64, 72)], c["icon"], "icon")
-            head(tr("Форма иконок", "Icon shape"))
-            chips([("circle", tr("Круг", "Circle")), ("squircle", tr("Сквиркл", "Squircle")),
-                   ("round", tr("Скругл.", "Round")), ("square", tr("Квадрат", "Square"))], c["shape"], "shape")
-            head(tr("Виджет часов", "Clock"))
-            chips(on_off, c["clock"], "clock")
-            head(tr("Подписи", "Labels"))
-            chips(on_off, c["labels"], "labels")
-            head(tr("Строка поиска", "Search bar"))
-            chips(on_off, c["search"], "search")
-            head(tr("Скрытые приложения", "Hidden apps"))
-            for h in c["hidden"]:
-                a = self.by.get(h)
-                if a:
-                    col.add_widget(btn(a["name"] + "  —  " + tr("показать", "show"),
-                                       lambda h=h: (c["hidden"].remove(h), render()), th["surface_hi"],
-                                       th["on_surface"], size_hint_y=None, height=dp(44)))
-            col.add_widget(btn(tr("Сбросить главный экран", "Reset home layout"),
-                               lambda: (c.update(home=None, dock=None), self.defaults(), render()),
-                               th["surface_top"], th["on_surface"], size_hint_y=None, height=dp(48)))
-        render()
-        mv.open()
-
-    def on_touch_down(self, t):
-        t.ud["long"] = Clock.schedule_once(lambda *_: self.settings(), .8)
-        return super().on_touch_down(t)
-
-    def on_touch_move(self, t):
-        j = t.ud.get("long")
-        if j and (abs(t.x - t.ox) > dp(10) or abs(t.y - t.oy) > dp(10)):
-            j.cancel()
-        return super().on_touch_move(t)
-
-    def on_touch_up(self, t):
-        j = t.ud.get("long")
-        if j:
-            j.cancel()
-        dy, dx = t.y - t.oy, t.x - t.ox
-        if dy > dp(90) and abs(dx) < dy * .6:  # свайп вверх
-            self.drawer()
-        return super().on_touch_up(t)
+    def _on_zoom_toggle(self, level, active):
+        levels = list(self.app.get_setting('zoom_levels') or [0.5, 1.0, 2.0])
+        if active and level not in levels:
+            levels.append(level)
+            levels.sort()
+        elif not active and level in levels:
+            levels.remove(level)
+        if not levels:
+            levels = [1.0]
+        self.app.set_setting('zoom_levels', levels)
 
 
-class PrismLauncher(App):
-    title = "Prism Launcher"
+class CameraScreen(Screen):
+    current_level = NumericProperty(1.0)
+    flash_on = BooleanProperty(False)
 
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._zoom_buttons = []
+        self._build_ui()
+        Clock.schedule_once(self._rebuild_zoom_buttons, 0.1)
+
+    def _build_ui(self):
+        root = FloatLayout()
+
+        try:
+            # Убрали жесткое разрешение, отдаем на откуп дефолтному
+            self.camera = Camera(play=True)
+        except Exception as e:
+            print(f"Camera init failed: {e}")
+            self.camera = Label(text='Камера недоступна', color=(0.4, 0.4, 0.4, 1))
+            
+        self.zoom_container = ZoomContainer(self.camera, size_hint=(1, 1))
+        root.add_widget(self.zoom_container)
+
+        self.flash_overlay = FlashOverlay(size_hint=(1, 1))
+        root.add_widget(self.flash_overlay)
+
+        top = BoxLayout(size_hint=(1, None), height=dp(60),
+                        pos_hint={'top': 1}, padding=[dp(16), dp(8)])
+        top.add_widget(Widget())
+        settings_btn = RoundButton(text='⚙', size=(dp(42), dp(42)),
+                                    bg_color=[0, 0, 0, 0.4],
+                                    font_size=sp(18))
+        settings_btn.bind(on_release=lambda *_: self.open_settings())
+        top.add_widget(settings_btn)
+        root.add_widget(top)
+
+        self.zoom_bar = BoxLayout(
+            orientation='horizontal', spacing=dp(10),
+            size_hint=(None, None), height=dp(48),
+            pos_hint={'center_x': 0.5, 'y': 0.16}
+        )
+        root.add_widget(self.zoom_bar)
+
+        bottom = FloatLayout(size_hint=(1, None), height=dp(150),
+                             pos_hint={'x': 0, 'y': 0})
+
+        shutter = ShutterButton()
+        shutter.pos_hint = {'center_x': 0.5, 'center_y': 0.55}
+        shutter.bind(on_release=self._capture)
+        bottom.add_widget(shutter)
+
+        switch_btn = RoundButton(text='⟳', size=(dp(50), dp(50)),
+                                  bg_color=[0, 0, 0, 0.4],
+                                  font_size=sp(20))
+        switch_btn.pos_hint = {'right': 0.92, 'center_y': 0.55}
+        switch_btn.bind(on_release=self._switch_camera)
+        bottom.add_widget(switch_btn)
+
+        root.add_widget(bottom)
+        self.add_widget(root)
+
+    def _rebuild_zoom_buttons(self, *a):
+        self.zoom_bar.clear_widgets()
+        self._zoom_buttons.clear()
+        levels = self.app.get_setting('zoom_levels') or [0.5, 1.0, 2.0]
+        for lvl in levels:
+            btn = ZoomButton(level=lvl)
+            btn.bind(on_release=lambda b: self._on_zoom_tap(b))
+            self._zoom_buttons.append(btn)
+            self.zoom_bar.add_widget(btn)
+
+        self.zoom_bar.width = len(levels) * dp(44) + (len(levels) - 1) * dp(10)
+
+        if 1.0 in levels:
+            self._set_active_level(1.0)
+            self.current_level = 1.0
+        elif levels:
+            self._set_active_level(levels[0])
+            self.current_level = levels[0]
+
+    def _set_active_level(self, level):
+        for b in self._zoom_buttons:
+            b.active = abs(b.level - level) < 0.01
+
+    def _on_zoom_tap(self, btn):
+        new = btn.level
+        old = self.current_level
+        if abs(new - old) < 0.01:
+            return
+
+        self.current_level = new
+        self._set_active_level(new)
+
+        sensor_switch = (
+            (old < 1.0) != (new < 1.0)
+            or abs(old - 0.5) < 0.01
+            or abs(new - 0.5) < 0.01
+        )
+
+        if sensor_switch:
+            self._sensor_switch_animation(new)
+        else:
+            Animation(scale=new, duration=0.35,
+                      t='out_quart').start(self.zoom_container)
+
+    def _sensor_switch_animation(self, target_level):
+        new_scale = 1.0 if target_level <= 0.5 else target_level
+        Animation.cancel_all(self.zoom_container)
+        self.flash_overlay.opacity = 0
+        Animation(opacity=0.65, duration=0.12).start(self.flash_overlay)
+
+        def _do_switch(*a):
+            Animation(scale=new_scale, duration=0.18,
+                      t='out_quad').start(self.zoom_container)
+            Animation(opacity=0, duration=0.30,
+                      t='out_quad').start(self.flash_overlay)
+
+        Clock.schedule_once(_do_switch, 0.12)
+
+    def _switch_camera(self, *a):
+        try:
+            self.camera.index = 1 - self.camera.index
+        except Exception:
+            pass
+
+    def _trigger_flash(self):
+        self.flash_overlay.tint = [1, 1, 1, 1]
+        self.flash_overlay.opacity = 0
+        Animation(opacity=0.75, duration=0.05).start(self.flash_overlay)
+        Clock.schedule_once(
+            lambda *a: Animation(opacity=0, duration=0.25).start(self.flash_overlay),
+            0.05
+        )
+
+    def _capture(self, *a):
+        self._trigger_flash()
+        tex = getattr(self.camera, 'texture', None)
+        if tex is None:
+            return
+        try:
+            os.makedirs(self.app.photos_dir, exist_ok=True)
+            name = f"IMG_{int(time.time() * 1000)}.png"
+            path = os.path.join(self.app.photos_dir, name)
+            tex.save(path)
+        except Exception as e:
+            print(f"Ошибка сохранения: {e}")
+
+    def open_settings(self):
+        SettingsView(self.app).open()
+
+
+class IOSCameraApp(App):
     def build(self):
-        return Launcher(os.path.join(self.user_data_dir, "config.json"))
+        self.store = JsonStore(self._store_path())
+        self.photos_dir = self._photos_dir()
+
+        sm = ScreenManager()
+        self.camera_screen = CameraScreen(name='camera')
+        sm.add_widget(self.camera_screen)
+        return sm
+
+    def _store_path(self):
+        if platform == 'android':
+            try:
+                from android.storage import app_storage_path
+                return os.path.join(app_storage_path(), 'settings.json')
+            except Exception:
+                pass
+        return 'settings.json'
+
+    def _photos_dir(self):
+        if platform == 'android':
+            try:
+                from android.storage import primary_external_storage_path
+                return os.path.join(primary_external_storage_path(), 'DCIM', 'IOSCamera')
+            except Exception:
+                pass
+        return 'photos'
+
+    def get_setting(self, key, default=None):
+        if self.store.exists('settings'):
+            data = self.store.get('settings')
+            if key in data and data[key] is not None:
+                return data[key]
+        return default
+
+    def set_setting(self, key, value):
+        data = dict(self.store.get('settings')) if self.store.exists('settings') else {}
+        data[key] = value
+        self.store.put('settings', **data)
+        if key == 'zoom_levels':
+            self.camera_screen._rebuild_zoom_buttons()
 
 
-if __name__ == "__main__":
-    PrismLauncher().run()
+if __name__ == '__main__':
+    IOSCameraApp().run()
